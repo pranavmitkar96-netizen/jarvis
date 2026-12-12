@@ -797,6 +797,32 @@ textarea.search { resize: vertical; }
       </section>
 
       <section class="card">
+        <h3>Account &amp; license</h3>
+        <p id="accountState" class="muted">Not signed in. Sign in to use your license and account AI.</p>
+        <div id="loginBox">
+          <input id="loginEmail" class="search" type="email" placeholder="Email" autocomplete="username" />
+          <input id="loginPassword" class="search" type="password" placeholder="Password" autocomplete="current-password" />
+          <div class="btn-row">
+            <button class="mini" id="loginBtn">Sign in</button>
+            <button class="mini" id="registerBtn">Create account</button>
+          </div>
+        </div>
+        <div id="licenseBox" style="display:none">
+          <div class="kv" id="licenseInfo"><span class="muted">Loading license…</span></div>
+          <input id="licenseKeyInput" class="search" type="text" placeholder="License key JAR-XXXX-…" />
+          <div class="btn-row">
+            <button class="mini" id="activateKeyBtn">Activate key</button>
+            <button class="mini" id="buyMonthlyBtn">Buy monthly</button>
+            <button class="mini" id="buyLifetimeBtn">Buy lifetime</button>
+            <button class="mini" id="refreshLicenseBtn">Refresh</button>
+            <button class="mini" id="logoutBtn">Sign out</button>
+          </div>
+          <p id="licenseNote" class="muted">Licenses activate only after the payment provider confirms on the server — never from this page.</p>
+        </div>
+        <p id="accountError" class="muted"></p>
+      </section>
+
+      <section class="card">
         <h3>Installed apps</h3>
         <input id="appSearch" class="search" type="search" placeholder="Search installed apps…" />
         <div id="appList" class="app-list"><span class="muted">Open to load the app list.</span></div>
@@ -1826,6 +1852,402 @@ async function wikiAnswer(question) {
   }
 }
 
+/* ---------------- account & license (platform backend) ----------------
+   The browser never sees an AI provider key. When signed in with an active
+   license, chat goes to the JARVIS platform backend (which enforces the
+   license, device and quota server-side); guests keep the free keyless
+   providers below, unchanged. */
+const ACCOUNT_TOKEN_KEY = 'jarvis-access-token';
+const DEVICE_ID_KEY = 'jarvis-device-id';
+const accountState = { token: null, user: null, license: null, usage: null, deviceId: null };
+
+function apiBaseUrl() {
+  try {
+    const configured = window.JARVIS_API_BASE || '';
+    if (configured) return String(configured).replace(/\/+$/, '');
+  } catch (e) { /* fall through */ }
+  try {
+    if (window.AndroidBridge && window.AndroidBridge.getApiBase) {
+      const baked = window.AndroidBridge.getApiBase();
+      if (baked) return String(baked).replace(/\/+$/, '');
+    }
+  } catch (e) { /* fall through */ }
+  try {
+    if (window.location && /^https?:$/.test(window.location.protocol)) {
+      return window.location.origin || '';
+    }
+  } catch (e) { /* not a browser window */ }
+  return '';
+}
+
+function accountTokenGet() {
+  try {
+    if (window.AndroidBridge && window.AndroidBridge.getAuthToken) {
+      return window.AndroidBridge.getAuthToken() || '';
+    }
+  } catch (e) { /* ignore */ }
+  try { return sessionStorage.getItem(ACCOUNT_TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function accountTokenSet(token) {
+  accountState.token = token || null;
+  try {
+    if (window.AndroidBridge && window.AndroidBridge.setAuthToken) {
+      window.AndroidBridge.setAuthToken(token || '');
+      return;
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (token) sessionStorage.setItem(ACCOUNT_TOKEN_KEY, token);
+    else sessionStorage.removeItem(ACCOUNT_TOKEN_KEY);
+  } catch (e) { /* storage blocked */ }
+}
+
+/* The refresh token is kept by the Android app (private storage) or by the
+   httpOnly cookie in browsers; it is never kept in localStorage. */
+function refreshTokenGet() {
+  try {
+    if (window.AndroidBridge && window.AndroidBridge.getRefreshToken) {
+      return window.AndroidBridge.getRefreshToken() || '';
+    }
+  } catch (e) { /* ignore */ }
+  return '';
+}
+
+function refreshTokenSet(token) {
+  try {
+    if (!token && window.AndroidBridge && window.AndroidBridge.clearAuthToken) {
+      window.AndroidBridge.clearAuthToken();
+      return;
+    }
+    if (window.AndroidBridge && window.AndroidBridge.setRefreshToken) {
+      window.AndroidBridge.setRefreshToken(token || '');
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function getDeviceId() {
+  if (accountState.deviceId) return accountState.deviceId;
+  try {
+    if (window.AndroidBridge && window.AndroidBridge.getDeviceId) {
+      const nativeId = window.AndroidBridge.getDeviceId();
+      if (nativeId) {
+        accountState.deviceId = String(nativeId);
+        return accountState.deviceId;
+      }
+    }
+  } catch (e) { /* fall through to browser storage */ }
+  let id = '';
+  try { id = localStorage.getItem(DEVICE_ID_KEY) || ''; } catch (e) { /* ignore */ }
+  if (!id) {
+    id = (NATIVE ? 'android-' : 'web-') + Date.now().toString(36) + '-' +
+      Math.floor(Math.random() * 1e9).toString(36);
+    try { localStorage.setItem(DEVICE_ID_KEY, id); } catch (e) { /* ignore */ }
+  }
+  accountState.deviceId = id;
+  return id;
+}
+
+async function apiFetch(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (options.auth !== false && accountState.token) {
+    headers.Authorization = 'Bearer ' + accountState.token;
+  }
+  if (options.device) headers['x-device-id'] = getDeviceId();
+  const res = await fetch(apiBaseUrl() + path, {
+    method: options.method || 'GET',
+    headers,
+    credentials: 'include',
+    body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: timeoutSignal(12000)
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* empty body */ }
+  if (!res.ok) {
+    const err = new Error((data && data.error && data.error.message) || ('Request failed (' + res.status + ')'));
+    err.status = res.status;
+    err.code = data && data.error && data.error.code;
+    throw err;
+  }
+  return data;
+}
+
+async function refreshAccountSession() {
+  try {
+    const stored = refreshTokenGet();
+    const data = await apiFetch('/api/auth/refresh', {
+      method: 'POST',
+      body: stored ? { refreshToken: stored } : {},
+      auth: false
+    });
+    if (data && data.accessToken) {
+      accountTokenSet(data.accessToken);
+      refreshTokenSet(data.refreshToken);
+      return true;
+    }
+  } catch (e) { /* signed out */ }
+  return false;
+}
+
+async function authedFetch(path, options = {}) {
+  try {
+    return await apiFetch(path, options);
+  } catch (e) {
+    if (e.status === 401 && !options._retried) {
+      if (await refreshAccountSession()) {
+        return apiFetch(path, Object.assign({}, options, { _retried: true }));
+      }
+    }
+    throw e;
+  }
+}
+
+function accountError(message) {
+  const el = document.getElementById('accountError');
+  if (el) el.textContent = message || '';
+}
+
+function renderAccount() {
+  const stateEl = document.getElementById('accountState');
+  const loginBox = document.getElementById('loginBox');
+  const licenseBox = document.getElementById('licenseBox');
+  const licenseInfo = document.getElementById('licenseInfo');
+  if (!stateEl) return;
+
+  const signedIn = !!accountState.token;
+  if (loginBox) loginBox.style.display = signedIn ? 'none' : 'block';
+  if (licenseBox) licenseBox.style.display = signedIn ? 'block' : 'none';
+  stateEl.textContent = signedIn && accountState.user
+    ? 'Signed in as ' + accountState.user.email
+    : 'Not signed in. Sign in to use your license and account AI.';
+
+  if (!licenseInfo) return;
+  const lic = accountState.license;
+  const usage = accountState.usage;
+  if (!lic) {
+    licenseInfo.innerHTML = '<span>License</span><b>None yet</b>' +
+      '<span>Activate a key or buy a plan below.</span><b></b>';
+    return;
+  }
+  const expires = lic.expiresAt ? new Date(lic.expiresAt).toLocaleDateString() : 'never';
+  const tokens = usage && typeof usage.tokens === 'number'
+    ? usage.tokens.toLocaleString() + (usage.tokenLimit ? ' / ' + Number(usage.tokenLimit).toLocaleString() : '')
+    : '—';
+  licenseInfo.innerHTML =
+    '<span>Plan</span><b>' + escapeHtml(String(lic.plan || '')) + '</b>' +
+    '<span>Status</span><b>' + escapeHtml(String(lic.status || '')) + '</b>' +
+    '<span>Expires</span><b>' + escapeHtml(expires) + '</b>' +
+    '<span>Tokens this month</span><b>' + escapeHtml(tokens) + '</b>';
+}
+
+async function loadMyLicense() {
+  if (!accountState.token) return null;
+  try {
+    const data = await authedFetch('/api/licenses/me');
+    accountState.license = data.license || null;
+    accountState.usage = data.usage || null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function registerThisDevice() {
+  if (!accountState.token || !accountState.license || accountState.license.status !== 'active') return;
+  try {
+    await authedFetch('/api/licenses/devices', {
+      method: 'POST',
+      body: {
+        deviceId: getDeviceId(),
+        platform: NATIVE ? 'android' : 'web',
+        name: NATIVE ? 'JARVIS Android' : 'JARVIS web'
+      }
+    });
+  } catch (e) {
+    if (e.code === 'DEVICE_LIMIT') {
+      accountError('This license already has devices on every slot. Deactivate one in the app first.');
+    }
+  }
+}
+
+async function afterAccountLogin() {
+  await loadMyLicense();
+  await registerThisDevice();
+  renderAccount();
+}
+
+async function loginAccount() {
+  const emailEl = document.getElementById('loginEmail');
+  const passEl = document.getElementById('loginPassword');
+  const email = emailEl ? emailEl.value.trim() : '';
+  const password = passEl ? passEl.value : '';
+  accountError('');
+  try {
+    const data = await apiFetch('/api/auth/login', {
+      method: 'POST', body: { email, password }, auth: false
+    });
+    accountTokenSet(data.accessToken);
+    refreshTokenSet(data.refreshToken);
+    accountState.user = data.user || null;
+    await afterAccountLogin();
+    respond(say('Signed in, sir.', 'साइन इन हो गया, सर।'));
+  } catch (e) {
+    accountError(e.message || 'Sign-in failed.');
+  }
+}
+
+async function registerAccount() {
+  const emailEl = document.getElementById('loginEmail');
+  const passEl = document.getElementById('loginPassword');
+  const email = emailEl ? emailEl.value.trim() : '';
+  const password = passEl ? passEl.value : '';
+  accountError('');
+  try {
+    const data = await apiFetch('/api/auth/register', {
+      method: 'POST', body: { email, password }, auth: false
+    });
+    accountTokenSet(data.accessToken);
+    refreshTokenSet(data.refreshToken);
+    accountState.user = data.user || null;
+    await afterAccountLogin();
+    respond(say(
+      'Account created, sir. I sent a verification link to your email — your license works right away, and AI unlocks fully once the email is verified.',
+      'अकाउंट बन गया, सर। आपके ईमेल पर पुष्टि लिंक भेजा है — लाइसेंस अभी से चलेगा, ईमेल पुष्टि के बाद AI पूरी तरह खुलेगा।'
+    ));
+  } catch (e) {
+    accountError(e.message || 'Registration failed.');
+  }
+}
+
+async function logoutAccount() {
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST', body: {} });
+  } catch (e) { /* already signed out server-side */ }
+  refreshTokenSet('');
+  accountTokenSet(null);
+  accountState.user = null;
+  accountState.license = null;
+  accountState.usage = null;
+  accountError('');
+  renderAccount();
+  respond(say('Signed out, sir.', 'साइन आउट हो गया, सर।'));
+}
+
+async function activateLicenseKey() {
+  const keyEl = document.getElementById('licenseKeyInput');
+  const key = keyEl ? keyEl.value.trim() : '';
+  if (!key) { accountError('Paste a license key first.'); return; }
+  accountError('');
+  try {
+    await authedFetch('/api/licenses/activate', {
+      method: 'POST',
+      body: { key, deviceId: getDeviceId(), platform: NATIVE ? 'android' : 'web' }
+    });
+    await loadMyLicense();
+    renderAccount();
+    if (keyEl) keyEl.value = '';
+    respond(say('License activated, sir.', 'लाइसेंस सक्रिय हो गया, सर।'));
+  } catch (e) {
+    accountError(e.message || 'License activation failed.');
+  }
+}
+
+async function pollLicenseStatus(attempts = 4) {
+  for (let i = 0; i < attempts; i += 1) {
+    await loadMyLicense();
+    renderAccount();
+    if (accountState.license && accountState.license.status === 'active') return;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+async function buyLicense(plan) {
+  accountError('');
+  try {
+    const data = await authedFetch('/api/payments/checkout', { method: 'POST', body: { plan } });
+    const order = data.order || {};
+    if (data.provider === 'razorpay' && order.keyId && typeof window.Razorpay === 'function') {
+      const rzp = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amountMinor,
+        currency: order.currency,
+        order_id: order.orderId,
+        name: 'JARVIS',
+        description: plan === 'lifetime' ? 'JARVIS lifetime license' : 'JARVIS monthly license',
+        handler: function () { pollLicenseStatus(); }
+      });
+      rzp.open();
+      return;
+    }
+    accountError('Order created with ' + data.provider + '. Your license activates as soon as the provider confirms payment on the server — tap Refresh after paying.');
+    respond(say('Checkout ready, sir. Complete the payment, then tap Refresh.', 'चेकआउट तैयार है, सर। भुगतान पूरा करके Refresh दबाइए।'));
+  } catch (e) {
+    accountError(e.message || 'Checkout failed.');
+  }
+}
+
+/* Signed-in chat via the platform backend. Returns '' when signed out or the
+   backend refuses (no license/quota), so existing routes still answer. */
+async function backendChat(messages) {
+  if (!accountState.token) return '';
+  try {
+    const data = await authedFetch('/api/ai/chat', {
+      method: 'POST',
+      device: true,
+      body: { messages: messages.slice(-20), maxTokens: 420 }
+    });
+    if (data && data.quota) {
+      accountState.usage = Object.assign({}, accountState.usage || {}, {
+        tokens: data.quota.used,
+        tokenLimit: data.quota.limit
+      });
+      renderAccount();
+    }
+    return data && data.reply ? String(data.reply) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+async function initAccount() {
+  const saved = accountTokenGet();
+  if (saved) accountState.token = saved;
+  renderAccount();
+  if (accountState.token) {
+    try {
+      const me = await authedFetch('/api/auth/me');
+      accountState.user = me.user || null;
+    } catch (e) { /* will retry via refresh below */ }
+  }
+  if (!accountState.user && await refreshAccountSession()) {
+    try {
+      const me = await authedFetch('/api/auth/me');
+      accountState.user = me.user || null;
+    } catch (e) { /* signed out */ }
+  }
+  if (accountState.token) {
+    await loadMyLicense();
+    await registerThisDevice();
+  }
+  renderAccount();
+}
+
+(function wireAccountUi() {
+  const on = (id, event, fn) => {
+    const el = document.getElementById(id);
+    if (el && el.addEventListener) el.addEventListener(event, fn);
+  };
+  on('loginBtn', 'click', () => loginAccount());
+  on('registerBtn', 'click', () => registerAccount());
+  on('logoutBtn', 'click', () => logoutAccount());
+  on('activateKeyBtn', 'click', () => activateLicenseKey());
+  on('buyMonthlyBtn', 'click', () => buyLicense('monthly'));
+  on('buyLifetimeBtn', 'click', () => buyLicense('lifetime'));
+  on('refreshLicenseBtn', 'click', async () => { await loadMyLicense(); renderAccount(); });
+  on('loginPassword', 'keydown', (e) => { if (e.key === 'Enter') loginAccount(); });
+  on('licenseKeyInput', 'keydown', (e) => { if (e.key === 'Enter') activateLicenseKey(); });
+})();
+
 async function aiRequestOnce(messages) {
   const system = messages[0] && messages[0].content ? messages[0].content : '';
   const question = messages[messages.length - 1].content;
@@ -1951,7 +2373,14 @@ async function toHindiWeb(text) {
 }
 
 async function aiRequest(messages) {
-  let answer = await aiRequestOnce(messages);
+  /* Signed-in licensed users are served by the platform backend first. */
+  let answer = '';
+  try {
+    answer = await backendChat(messages);
+  } catch (e) { /* fall through to the free routes */ }
+  if (answer) return answer;
+
+  answer = await aiRequestOnce(messages);
   if (answer) return answer;
 
   const question = messages[messages.length - 1].content;
@@ -4431,6 +4860,7 @@ document.addEventListener('visibilitychange', () => {
 resizeCanvas();
 drawCircuit();
 setState('idle');
+initAccount().catch(() => { /* account is optional; the assistant still works */ });
 if (window.jarvisBooted) window.jarvisBooted();
 
   </script>
