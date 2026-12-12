@@ -2218,10 +2218,24 @@ function strongWifiPass() {
 }
 
 function wifiLearnWeb() {
+  /* The researched knowledge base answers immediately; the live web adds the
+     newest technique notes in the transcript when the AI link is available. */
   respond(say(
-    WIFI_TECHNIQUES_EN + ' I can also research the latest methods online — ask me “search for PMKID attack” — and I will keep it to authorised testing.',
-    WIFI_TECHNIQUES_HI + ' मैं इंटरनेट से नए तरीके भी खोज सकता हूँ — कहिए “PMKID attack search karo” — सिर्फ़ अनुमति वाली जाँच के लिए।'
+    WIFI_TECHNIQUES_EN + ' I am also checking the web for newer notes.',
+    WIFI_TECHNIQUES_HI + ' मैं इंटरनेट से नए नोट्स भी देख रहा हूँ।'
   ));
+  if (aiBusy) return;
+  aiBusy = true;
+  aiAsk(
+    'For an authorised Wi-Fi security audit of my own network, explain the real attack techniques: ' +
+    'WPS PIN, PMKID capture, WPA four-way handshake with a dictionary, deauthentication, evil twin, ' +
+    'and router default-credential checks. For each, name the tools and hardware needed and whether a ' +
+    'stock non-rooted Android phone can run it. Be accurate and concise, about 120 words, and do not give ' +
+    'instructions for attacking a network I do not own.'
+  ).then(answer => {
+    aiBusy = false;
+    if (answer) showTranscript('jarvis', say('From the web: ', 'वेब से: ') + answer);
+  }).catch(() => { aiBusy = false; });
 }
 
 function wifiHackWeb() {
