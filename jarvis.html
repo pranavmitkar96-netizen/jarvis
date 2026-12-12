@@ -749,6 +749,21 @@ textarea.search { resize: vertical; }
       </section>
 
       <section class="card">
+        <h3>Privacy shield</h3>
+        <div class="kv">
+          <span>UPI &amp; payment apps</span><b id="privacyUpi">Blocked</b>
+          <span>Banking &amp; wallet apps</span><b id="privacyBank">Blocked</b>
+          <span>Password &amp; authenticator apps</span><b>Blocked</b>
+          <span>PIN, CVV, card fields</span><b>Never read</b>
+        </div>
+        <div class="btn-row">
+          <button class="mini" id="privacyToggle" data-on="1">Turn shield off</button>
+          <button class="mini" id="privacyCheck">What can you see?</button>
+        </div>
+        <p id="privacyNote" class="muted">On by default. I never open or read UPI, banking, wallet, password-manager, authenticator or government-ID apps, and I never read password fields.</p>
+      </section>
+
+      <section class="card">
         <h3>Installed apps</h3>
         <input id="appSearch" class="search" type="search" placeholder="Search installed apps…" />
         <div id="appList" class="app-list"><span class="muted">Open to load the app list.</span></div>
@@ -923,6 +938,18 @@ window.jarvisOnScreenText = function (text) {
 window.jarvisOnActionResult = function (text) {
   recognizing = false;
   if (!text) { setState('ready'); return; }
+
+  if (text === 'PRIVACY_BLOCKED') {
+    updatePrivacyUI(true);
+    respond(say(
+      "That app is behind the privacy shield, sir. I won't open or read banking, UPI, wallet, " +
+      "password-manager, authenticator or government-ID apps. If you really need me to, say “privacy shield off” " +
+      "and confirm — but I still never read PINs, passwords or card numbers.",
+      'वह ऐप प्राइवेसी शील्ड के पीछे है, सर। मैं बैंकिंग, UPI, वॉलेट, पासवर्ड-मैनेजर, ऑथेंटिकेटर या सरकारी पहचान वाले ऐप्स नहीं खोलूँगा और न पढ़ूँगा। ' +
+      'अगर सच में ज़रूरी हो तो कहिए “प्राइवेसी शील्ड बंद करो” और पुष्टि कीजिए — पर PIN, पासवर्ड या कार्ड नंबर फिर भी कभी नहीं पढ़ूँगा।'
+    ));
+    return;
+  }
 
   if (text.indexOf('APP_OPENED:') === 0) {
     const label = text.slice('APP_OPENED:'.length);
@@ -2719,6 +2746,21 @@ function handleCommand(raw) {
     return;
   }
 
+  /* Privacy shield: banking, UPI, wallet, password and ID apps stay private. */
+  if (/\bprivacy\b/.test(text) || /(प्राइवेसी|निजता)/.test(raw)) {
+    const wantsOff = /\b(off|disable|stop|unlock|remove|turn off|band|bnd)\b/.test(text) || /(बंद|बन्द)/.test(raw);
+    const wantsOn = /\b(on|enable|start|lock|protect|turn on|chalu|chalo)\b/.test(text) || /(चालू|चालु)/.test(raw);
+    if (wantsOff) { setPrivacyShield(false); return; }
+    if (wantsOn) { setPrivacyShield(true); return; }
+    privacyShieldStatus();
+    return;
+  }
+  if (/\b(upi|net ?banking|banking apps?|payment apps?|wallet)\b/.test(text) &&
+      /\b(can you|are you (able|allowed)|do you|see|access|read|safe|secure|block|blocked)\b/.test(text)) {
+    privacyShieldStatus();
+    return;
+  }
+
   /* Email */
   if (/\b(mail|mails|email|emails|inbox|gmail)\b/.test(text) &&
       /\b(read|check|show|any|what|summari[sz]e|important|unread|new)\b/.test(text)) {
@@ -3869,6 +3911,7 @@ function openSystems(section) {
   systemPanel.classList.add('open');
   systemPanel.setAttribute('aria-hidden', 'false');
   refreshSystems();
+  refreshPrivacyUI();
   if (section === 'apps') {
     setTimeout(() => { try { appSearch && appSearch.focus(); } catch (e) { /* ignore */ } }, 250);
   }
@@ -4123,6 +4166,100 @@ if (wifiAuditBtn) {
       });
   });
 }
+
+/* Privacy shield: banking, UPI, wallet, password-manager and ID apps stay
+   private. Enforcement lives in the native PrivacyGuard; the browser never
+   touches phone apps in the first place. */
+function refreshPrivacyUI() {
+  let on = true;
+  if (NATIVE && window.AndroidBridge && window.AndroidBridge.privacyShieldEnabled) {
+    try { on = !!window.AndroidBridge.privacyShieldEnabled(); } catch (e) { /* assume on */ }
+  }
+  updatePrivacyUI(on);
+}
+
+function updatePrivacyUI(on) {
+  const toggle = document.getElementById('privacyToggle');
+  const upi = document.getElementById('privacyUpi');
+  const bank = document.getElementById('privacyBank');
+  const note = document.getElementById('privacyNote');
+  if (upi) upi.textContent = on ? 'Blocked' : 'Allowed to open';
+  if (bank) bank.textContent = on ? 'Blocked' : 'Allowed to open';
+  if (toggle) {
+    toggle.textContent = on ? 'Turn shield off' : 'Turn shield on';
+    toggle.setAttribute('data-on', on ? '1' : '0');
+  }
+  if (note) {
+    note.textContent = on
+      ? 'On. I never open or read UPI, banking, wallet, password-manager, authenticator or government-ID apps.'
+      : 'Off. I can open those apps, but I still never read PINs, passwords or card numbers.';
+  }
+}
+
+function privacyShieldStatus() {
+  let on = true;
+  if (NATIVE && window.AndroidBridge && window.AndroidBridge.privacyShieldEnabled) {
+    try { on = !!window.AndroidBridge.privacyShieldEnabled(); } catch (e) { /* assume on */ }
+  }
+  updatePrivacyUI(on);
+  if (!NATIVE) {
+    respond(say(
+      'The browser build cannot see or open your phone apps at all, sir. Install the JARVIS app for a switchable privacy shield. ' +
+      'In the app I keep UPI, banking, wallet, password-manager, authenticator and government-ID apps off-limits, and I never read password fields, PINs, CVVs or card numbers.',
+      'ब्राउज़र आपके फ़ोन के ऐप्स देख या खोल ही नहीं सकता, सर। इंस्टॉल किए ऐप में मेरे पास प्राइवेसी शील्ड है। ' +
+      'वहाँ मैं UPI, बैंकिंग, वॉलेट, पासवर्ड-मैनेजर, ऑथेंटिकेटर और सरकारी पहचान वाले ऐप्स नहीं खोलता, और पासवर्ड, PIN, CVV या कार्ड नंबर कभी नहीं पढ़ता।'
+    ));
+    return;
+  }
+  respond(say(
+    on ? 'The privacy shield is on, sir. Banking, UPI, wallet, password-manager, authenticator and government-ID apps cannot be opened or read by me, and password, PIN, CVV and card-number fields are never read.'
+       : 'The privacy shield is off, sir. I can open those apps, but I still never read PINs, passwords or card numbers. Say “privacy shield on” to lock them down again.',
+    on ? 'प्राइवेसी शील्ड चालू है, सर। बैंकिंग, UPI, वॉलेट, पासवर्ड-मैनेजर, ऑथेंटिकेटर और सरकारी पहचान वाले ऐप्स मैं नहीं खोल सकता और न पढ़ सकता, और पासवर्ड, PIN, CVV या कार्ड नंबर कभी नहीं पढ़ता।'
+       : 'प्राइवेसी शील्ड बंद है, सर। मैं वे ऐप्स खोल सकता हूँ, पर PIN, पासवर्ड या कार्ड नंबर फिर भी नहीं पढ़ता।'
+  ));
+}
+
+function setPrivacyShield(on) {
+  if (!on) {
+    askConfirm('Turn off the privacy shield?',
+      'With it off, I can open your banking and UPI apps again. I will <b>still never</b> read PINs, passwords or card numbers.',
+      'Turn shield off',
+      () => applyPrivacyShield(false));
+    return;
+  }
+  applyPrivacyShield(true);
+}
+
+function applyPrivacyShield(on) {
+  if (!NATIVE) {
+    respond(say(
+      'The browser never touches your phone apps, sir, so there is nothing to switch. The installed app has the real shield.',
+      'ब्राउज़र आपके फ़ोन के ऐप्स को छूता ही नहीं, सर। असली शील्ड इंस्टॉल किए ऐप में है।'
+    ));
+    return;
+  }
+
+  let state = on;
+  if (window.AndroidBridge && window.AndroidBridge.setPrivacyShield) {
+    try { state = !!window.AndroidBridge.setPrivacyShield(on); } catch (e) { /* keep requested state */ }
+  }
+  updatePrivacyUI(state);
+  respond(say(
+    state ? 'Privacy shield on, sir. Banking, UPI, wallet, password-manager and authenticator apps are off-limits again.'
+          : 'Privacy shield off, sir. I can open those apps, but I still never read PINs, passwords or card numbers.',
+    state ? 'प्राइवेसी शील्ड चालू, सर। बैंकिंग, UPI, वॉलेट और पासवर्ड-मैनेजर ऐप्स फिर से बंद हैं।'
+          : 'प्राइवेसी शील्ड बंद, सर। ऐप्स खुल सकते हैं, पर PIN, पासवर्ड या कार्ड नंबर कभी नहीं पढ़ूँगा।'
+  ));
+}
+
+/* ---------------- privacy shield ---------------- */
+const privacyToggleBtn = document.getElementById('privacyToggle');
+if (privacyToggleBtn) privacyToggleBtn.addEventListener('click', () => {
+  const on = privacyToggleBtn.getAttribute('data-on') !== '0';
+  setPrivacyShield(!on);
+});
+const privacyCheckBtn = document.getElementById('privacyCheck');
+if (privacyCheckBtn) privacyCheckBtn.addEventListener('click', privacyShieldStatus);
 
 if (appListEl) appListEl.addEventListener('click', (e) => {
   const button = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
