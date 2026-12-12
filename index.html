@@ -2755,8 +2755,9 @@ function handleCommand(raw) {
     privacyShieldStatus();
     return;
   }
-  if (/\b(upi|net ?banking|banking apps?|payment apps?|wallet)\b/.test(text) &&
-      /\b(can you|are you (able|allowed)|do you|see|access|read|safe|secure|block|blocked)\b/.test(text)) {
+  const upiQuestion = /\b(upi|net ?banking|banking apps?|payment apps?|wallet)\b/.test(text) &&
+    /\b(can you|are you (able|allowed)|do you|see|access|read|safe|secure|block|blocked)\b/.test(text);
+  if (upiQuestion || /(upi|बैंकिंग|वॉलेट).*(सुरक्षित|देख|पढ़|खोल)/.test(raw)) {
     privacyShieldStatus();
     return;
   }
