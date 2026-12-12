@@ -645,6 +645,39 @@ textarea.search { resize: vertical; }
   <meta name="theme-color" content="#000000" />
 </head>
 <body>
+  <div id="boot" role="status" style="position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:28px;text-align:center;background:#05080c;color:#9fb4c2;font-family:-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.7">
+    <div>
+      <div style="color:#39ff88;letter-spacing:.18em;font-size:13px;margin-bottom:10px">J.A.R.V.I.S</div>
+      Starting…
+      <div style="font-size:12px;color:#64798a;margin-top:14px">If this screen stays for more than a few seconds, tap Reload.</div>
+      <button onclick="location.reload()" style="margin-top:16px;padding:12px 22px;border:0;border-radius:12px;background:#39ff88;color:#04140a;font-weight:700;font-size:14px">Reload</button>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var boot = document.getElementById('boot');
+    function fail(msg) {
+      if (!boot) return;
+      boot.innerHTML =
+        '<div style="max-width:520px"><div style="color:#39ff88;letter-spacing:.18em;font-size:13px;margin-bottom:10px">J.A.R.V.I.S</div>' +
+        '<div style="color:#ff6b6b;font-weight:600;margin-bottom:8px">The page could not start on this browser.</div>' +
+        '<div style="font-size:12px;color:#9fb4c2;word-break:break-word;margin-bottom:16px">' + String(msg) + '</div>' +
+        '<button onclick="location.reload()" style="padding:12px 22px;border:0;border-radius:12px;background:#39ff88;color:#04140a;font-weight:700;font-size:14px">Reload</button></div>';
+    }
+    window.jarvisBooted = function () {
+      if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
+      boot = null;
+    };
+    window.addEventListener('error', function (e) {
+      var where = (e.filename ? ' — ' + e.filename.split('/').pop() + ':' + e.lineno : '');
+      fail((e.message || 'script error') + where);
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e.reason;
+      fail('A request failed: ' + ((r && r.message) || r || 'unknown'));
+    });
+  })();
+  </script>
   <noscript>
     <div style="padding:24px;color:#dceaf2;background:#05080c;font-family:sans-serif;line-height:1.6">
       JARVIS needs JavaScript switched on. Enable it in Chrome, then reload this page.
@@ -4398,6 +4431,7 @@ document.addEventListener('visibilitychange', () => {
 resizeCanvas();
 drawCircuit();
 setState('idle');
+if (window.jarvisBooted) window.jarvisBooted();
 
   </script>
 </body>
