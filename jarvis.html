@@ -772,7 +772,11 @@ textarea.search { resize: vertical; }
         <div id="deviceInfo" class="kv"><span class="muted">Reading device…</span></div>
         <div class="btn-row">
           <button class="mini" data-settings="wifi">Wi-Fi settings</button>
+          <button class="mini" id="wifiScanBtn">Scan Wi-Fi</button>
           <button class="mini" id="wifiAuditBtn">Audit Wi-Fi</button>
+          <button class="mini" id="wifiDetailsBtn">Security details</button>
+          <button class="mini" id="wifiDevicesBtn">Connected devices</button>
+          <button class="mini" id="wifiPasswordBtn">Recover password</button>
           <button class="mini" data-settings="bluetooth">Bluetooth</button>
           <button class="mini" data-settings="battery">Battery</button>
           <button class="mini" data-settings="sound">Sound</button>
@@ -1207,6 +1211,12 @@ const HI_PHRASES = [
   ['mascot hatao', 'hide mascot'], ['mascot chhupao', 'hide mascot'],
   ['मास्कॉट दिखाओ', 'show mascot'], ['mascot dikhao', 'show mascot'],
   ['साइबर लैब', 'cyber lab'], ['सुरक्षा लैब', 'security lab'],
+  ['वाईफ़ाई स्कैन करो', 'scan nearby wifi'], ['वाई-फ़ाई स्कैन करो', 'scan nearby wifi'],
+  ['वाईफ़ाई स्कैन', 'scan nearby wifi'],
+  ['मेरा वाईफ़ाई ऑडिट करो', 'audit my own wifi'], ['मेरा वाई-फ़ाई ऑडिट करो', 'audit my own wifi'],
+  ['वाईफ़ाई सुरक्षा विवरण', 'show wifi security details'],
+  ['वाईफ़ाई पासवर्ड वापस पाओ', 'recover my saved wifi password'],
+  ['मेरा सहेजा वाईफ़ाई पासवर्ड', 'recover my saved wifi password'],
   ['वाई-फ़ाई हैक', 'wifi hack'], ['वाईफ़ाई हैक', 'wifi hack'],
   ['वाई फ़ाई हैक', 'wifi hack'], ['वाईफाई हैक', 'wifi hack'],
   ['वाई-फ़ाई पासवर्ड', 'wifi password'], ['वाईफ़ाई पासवर्ड', 'wifi password'],
@@ -2782,6 +2792,95 @@ function wifiHackWeb() {
     });
 }
 
+/* ---- Advanced Wi-Fi scanner (native bridge first, honest web fallback) ---- */
+
+function wifiBridgeCall(method, arg1, arg2, fallbackCommand, thinkingEn, thinkingHi) {
+  if (NATIVE) {
+    try {
+      const bridge = window.AndroidBridge;
+      if (bridge && typeof bridge[method] === 'function') {
+        showTranscript('jarvis', say(thinkingEn, thinkingHi));
+        setState('thinking');
+        bridge[method](arg1, arg2);
+        return true;
+      }
+    } catch (e) { /* fall through to the mascot command path */ }
+    if (bridge && bridge.runCommand && fallbackCommand) {
+      runJarvis(fallbackCommand);
+      return true;
+    }
+    respond(say('That Wi-Fi task needs the updated JARVIS app, sir. Install the latest APK and try again.',
+      'इसके लिए अपडेटेड JARVIS ऐप चाहिए, सर। नवीनतम APK लगाकर फिर कहिए।'));
+    return true;
+  }
+  respond(say(
+    'The browser cannot scan Wi-Fi, sir — Android blocks web pages from Wi-Fi scanning. ' +
+    'Install the JARVIS APK, allow Location / Nearby devices, switch Location services on, then I will run a real scan. ' +
+    'Tip: “audit my own wifi” only ever touches your own network.',
+    'ब्राउज़र वाई-फ़ाई स्कैन नहीं कर सकता, सर — Android वेब पेज को रोकता है। ' +
+    'JARVIS APK लगाइए, लोकेशन/पास के डिवाइस की अनुमति दीजिए, लोकेशन सर्विस चालू कीजिए — फिर मैं असली स्कैन चलाऊँगा।'
+  ));
+  return true;
+}
+
+function wifiScanWeb(query) {
+  const q = query ? String(query).trim() : '';
+  return wifiBridgeCall('wifiDiscovery', langMode, q,
+    q ? 'find ' + q : 'scan nearby wifi',
+    q ? 'Searching for “' + q + '” nearby…' : 'Scanning nearby Wi-Fi…',
+    q ? '“' + q + '” खोज रहा हूँ…' : 'आस-पास का वाई-फ़ाई स्कैन कर रहा हूँ…');
+}
+
+function wifiDetailsWeb(query) {
+  const q = query ? String(query).trim() : '';
+  return wifiBridgeCall('wifiSecurityDetails', langMode, q,
+    q ? 'show wifi security details of ' + q : 'show wifi security details',
+    'Reading Wi-Fi security details…', 'वाई-फ़ाई सुरक्षा विवरण पढ़ रहा हूँ…');
+}
+
+function wifiDevicesWeb() {
+  return wifiBridgeCall('wifiConnectedDevices', langMode, undefined,
+    'connected devices on my wifi',
+    'Checking your router…', 'आपका राउटर जाँच रहा हूँ…');
+}
+
+function wifiPasswordWeb() {
+  if (NATIVE) {
+    return wifiBridgeCall('wifiPasswordHelp', langMode, undefined,
+      'recover my saved wifi password',
+      'Preparing password recovery steps…', 'पासवर्ड वापस पाने के कदम तैयार कर रहा हूँ…');
+  }
+  respond(say(
+    'For your own network only, sir — I will not crack or extract anyone’s key. Android gives apps no way to read a saved Wi-Fi password. ' +
+    'Real routes: (1) Phone Settings > Wi-Fi > your saved network — many phones show the password under Share/QR after unlocking. ' +
+    '(2) Read the password printed on your router sticker, or open your router address (often 192.168.0.1 or 192.168.1.1) in a browser, ' +
+    'sign in as admin, and view or set it under Wireless settings. (3) If both are forgotten and the router is yours, hold Reset ~10 seconds and set a strong new key: ' + strongWifiPass() + '.',
+    'सिर्फ़ अपने नेटवर्क के लिए, सर — मैं किसी की कुंजी क्रैक या नहीं निकालूँगा। एंड्रॉयड ऐप्स को सहेजा वाई-फ़ाई पासवर्ड पढ़ने का रास्ता नहीं देता। ' +
+    'असली रास्ते: (1) फ़ोन Settings > Wi-Fi > सहेजा नेटवर्क — कई फ़ोन Share/QR के नीचे अनलॉक के बाद पासवर्ड दिखाते हैं। ' +
+    '(2) राउटर स्टिकर पर छपा पासवर्ड पढ़िए, या ब्राउज़र में राउटर पता (अक्सर 192.168.0.1) खोलकर एडमिन लॉगिन से Wireless settings में देखिए/बदलिए। ' +
+    '(3) दोनों भूल गए हों और राउटर आपका हो तो Reset ~10 सेकंड दबाकर मज़बूत नई कुंजी लगाइए: ' + strongWifiPass() + '।'
+  ));
+  return true;
+}
+
+/* "find HomeWiFi" / "find my wifi HomeWiFi" / "find wifi HomeWiFi" -> "HomeWiFi" */
+function parseWifiFindWeb(originalRaw, text) {
+  const candidates = [originalRaw, text];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    const s = String(cand).trim();
+    if (!/^(find|search|locate|look for)\b/i.test(s)) continue;
+    if (!/(wifi|wi-fi|wi fi|वाई)/i.test(s)) continue;
+    let name = s.replace(/^(find|search for|search|locate|look for)\s+(the\s+)?/i, '');
+    name = name.replace(/^(my\s+)?(wifi|wi-fi|wi fi|वाई-?फ़ाई|वाईफ़ाई|network)\s+/i, '');
+    name = name.replace(/\s+(wifi|wi-fi|wi fi|वाई-?फ़ाई|वाईफ़ाई|network)$/i, '');
+    name = name.replace(/^(the\s+)?/i, '').replace(/[?!.]+$/, '').trim();
+    if (!name || /^(my|the|my wifi|wifi|wi-fi|networks?)$/i.test(name)) return null;
+    return name;
+  }
+  return null;
+}
+
 const SITE_ALIASES = {
   'youtube': 'https://www.youtube.com',
   'yt': 'https://www.youtube.com',
@@ -3192,6 +3291,51 @@ function handleCommand(raw) {
       'मैं किसी और के नेटवर्क पर हमला नहीं करूँगा, सर। यह ग़ैरक़ानूनी है। ' +
       'अगर नेटवर्क आपका है या आपके पास लिखित अनुमति है, तो कहिए “मेरा वाईफ़ाई ऑडिट करो” — मैं असली स्कैन और राउटर जाँच चलाऊँगा।'
     ));
+    return;
+  }
+  /* Own-network password recovery: legitimate guidance only, never extraction. */
+  if (wifiMention && (
+      /\b(recover|retrieve|forgot|forget|lost)\b.*\b(password|passphrase)\b/.test(text) ||
+      /\b(password|passphrase)\b.*\b(recover|forgot)\b/.test(text) ||
+      /\bsaved\b.*\b(password|passphrase)\b/.test(text) ||
+      /recover my saved wifi password/.test(text))) {
+    wifiPasswordWeb();
+    return;
+  }
+  /* Connected devices on the user's own router (router-page route, honestly). */
+  if (/\b(connected devices|attached devices|dhcp clients)\b/.test(text) ||
+      /\bwho(?:'s| is) on my (wifi|wi-fi|router)\b/.test(text)) {
+    wifiDevicesWeb();
+    return;
+  }
+  /* Find one named network in a fresh scan. */
+  const wifiFindName = parseWifiFindWeb(originalRaw, text);
+  if (wifiFindName) {
+    wifiScanWeb(wifiFindName);
+    return;
+  }
+  /* Security details for a named network or the connected one. */
+  if (/security details/.test(text) ||
+      (wifiMention && /\bdetails?\b/.test(text) && /\b(wifi|wi-fi|network|security)\b/.test(text))) {
+    let detailsName = '';
+    const dm = originalRaw.match(/details?\s+(?:of|for)\s+(.+)$/i);
+    if (dm) {
+      const cand = dm[1].trim().replace(/[?!.]+$/, '');
+      if (!/^(my\s+)?(wifi|wi-fi|network)$/i.test(cand)) detailsName = cand;
+    }
+    wifiDetailsWeb(detailsName);
+    return;
+  }
+  /* Fresh discovery scan. */
+  if (/\b(scan|show|list|display)\b.*\b(wifi|wi-fi|networks?)\b/.test(text) ||
+      /\b(wifi|wi-fi|networks?)\b.*\bscan\b/.test(text)) {
+    wifiScanWeb('');
+    return;
+  }
+  /* "audit my own wifi" — explicit ownership, still confirmed in the modal. */
+  if (/\b(audit|check)\b.*\bmy own\b.*\b(wifi|wi-fi|network)\b/.test(text) ||
+      /\baudit my (wifi|wi-fi)\b/.test(text)) {
+    wifiHackWeb();
     return;
   }
   if (wifiMention && wifiHackMention && wifiLearnMention) {
@@ -4628,6 +4772,34 @@ if (wifiAuditBtn) {
         if (out) out.textContent = 'The browser cannot scan Wi-Fi. Install the JARVIS APK for a real audit. A strong key: ' + strongWifiPass();
       });
   });
+}
+
+const wifiScanBtn = document.getElementById('wifiScanBtn');
+if (wifiScanBtn) {
+  wifiScanBtn.addEventListener('click', () => {
+    const out = document.getElementById('wifiResult');
+    /* Re-ask for scan permissions first if the native side lacks them. */
+    if (NATIVE && window.AndroidBridge && window.AndroidBridge.requestWifiPermissions) {
+      try { window.AndroidBridge.requestWifiPermissions(); } catch (e) { /* ignore */ }
+    }
+    if (out) out.textContent = NATIVE ? 'Scanning nearby Wi-Fi…' : 'Scanning needs the JARVIS app.';
+    wifiScanWeb('');
+  });
+}
+
+const wifiDetailsBtn = document.getElementById('wifiDetailsBtn');
+if (wifiDetailsBtn) {
+  wifiDetailsBtn.addEventListener('click', () => wifiDetailsWeb(''));
+}
+
+const wifiDevicesBtn = document.getElementById('wifiDevicesBtn');
+if (wifiDevicesBtn) {
+  wifiDevicesBtn.addEventListener('click', () => wifiDevicesWeb());
+}
+
+const wifiPasswordBtn = document.getElementById('wifiPasswordBtn');
+if (wifiPasswordBtn) {
+  wifiPasswordBtn.addEventListener('click', () => wifiPasswordWeb());
 }
 
 /* Privacy shield: banking, UPI, wallet, password-manager and ID apps stay
