@@ -1868,13 +1868,30 @@ async function dictionaryAnswer(question) {
   }
 }
 
+async function toHindiWeb(text) {
+  if (!text || isDevanagari(text)) return text;
+  try {
+    const res = await fetch('https://api.mymemory.translated.net/get?langpair=en|hi&q=' +
+      encodeURIComponent(sentenceTrim(text, 450)), { signal: timeoutSignal(8000) });
+    if (!res.ok) return text;
+    const data = await res.json();
+    const out = data && data.responseData && data.responseData.translatedText;
+    return out ? String(out) : text;
+  } catch (e) {
+    return text;
+  }
+}
+
 async function aiRequest(messages) {
   let answer = await aiRequestOnce(messages);
   if (answer) return answer;
 
   const question = messages[messages.length - 1].content;
+  const wantHindi = langMode === 'hi' ||
+    (langMode === 'auto' && (lastUserHindi || looksHindi(question)));
+
   answer = await aiWebAnswer(question);
-  if (answer) return answer;
+  if (answer) return wantHindi ? toHindiWeb(answer) : answer;
 
   answer = await translateAnswer(question);
   if (answer) return answer;
