@@ -1,6 +1,6 @@
 /* JARVIS service worker: offline shell only. It never caches or sends
    personal data, and it never intercepts API calls. */
-const CACHE = 'jarvis-shell-v4';
+const CACHE = 'jarvis-shell-v5';
 const SHELL = [
   './',
   './jarvis.html',
